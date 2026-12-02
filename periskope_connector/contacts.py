@@ -16,7 +16,13 @@ from frappe import _
 from frappe.utils import add_days, escape_html, get_url, now_datetime
 
 from periskope_connector import safety
-from periskope_connector.linking import link_message, number_key, phone_e164
+from periskope_connector.linking import (
+	link_message,
+	number_key,
+	phone_e164,
+	staff_numbers,
+	with_country_code,
+)
 from periskope_connector.system import insert_as_system
 
 IGNORED_STATUSES = ("Ignored (Personal)", "Ignored (Vendor)", "Ignored (Spam)", "Ignored (Internal)")
@@ -48,7 +54,7 @@ def _erpnext_numbers() -> set[str]:
 			values = frappe.get_all(
 				doctype, filters={**filters, field: ["is", "set"]}, pluck=field, limit=5000
 			)
-			out |= {phone_e164(v) for v in values}
+			out |= {with_country_code(v) for v in values}  # often typed without the 91
 		return out
 
 	if frappe.db.exists("DocType", "Supplier"):
@@ -68,14 +74,15 @@ def _erpnext_numbers() -> set[str]:
 
 def is_ignored(full_number: str) -> bool:
 	"""True for an ignored Periskope Contact (the ignore list: managers ignore a number from its form,
-	the agent suggests it), or for an ERPNext Supplier or Employee number."""
+	the agent suggests it), for an ERPNext Supplier or Employee number, or for one of our own people
+	(a user, an employee, one of our WhatsApp numbers)."""
 	digits = phone_e164(full_number)
 	if not digits:
 		return True
 	status = frappe.db.get_value("Periskope Contact", {"phone": digits}, "status")
 	if status in IGNORED_STATUSES:
 		return True
-	if digits in _erpnext_numbers():
+	if digits in _erpnext_numbers() or with_country_code(digits) in staff_numbers():
 		return True
 	return False
 

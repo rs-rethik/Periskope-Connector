@@ -11,6 +11,10 @@
    is created when there is none yet, and only its empty fields are filled: name (while it is still
    the phone number), email and organization; the city or address becomes a note on the lead.
 
+4. A new number also gets its CRM Lead at once, just before the welcome (source WhatsApp; the Sales
+   Person fills the rest, the products too). An advertisement or promotion (the AI judges it with the
+   welcome) gets neither: its row is Skipped, so the number is not looked at again.
+
 Nothing is sent unless "Reply to Customers" and "Welcome New Numbers" are on, and test mode applies
 to the send and to every CRM write (safety.py). The welcome is a Periskope Auto Reply row of kind
 Welcome, so it is logged with the other replies and its WhatsApp copy is told from a rep's message.
@@ -45,15 +49,20 @@ DEFAULT_WELCOME = (
 	"city or address, and email."
 )
 
-WELCOME_PROMPT = """You write the first WhatsApp reply to someone who has just messaged a company's sales number for the first time. It has two parts.
+WELCOME_PROMPT = """You write the first WhatsApp reply to someone who has just messaged a company's sales number for the first time. It has two parts, and one judgement.
 - greeting: greet them (by name if given) and thank them for contacting us. If they asked for something, add that our team will get back to them about it. Never answer it and never say they will get or receive anything: no facts, prices, stock, samples, dates, numbers or promises.
 - request: one sentence politely asking them to share exactly the details listed under ASK FOR, all of them and nothing else (we already have their phone number). Empty only when ASK FOR says nothing.
-Write both entirely in the customer's language and script (English when they wrote none), friendly and short, plain text, no markdown, no signature."""
+Write both entirely in the customer's language and script (English when they wrote none), friendly and short, plain text, no markdown, no signature.
+- promotion: true only when the messages are an advertisement, a promotion, a marketing offer, a newsletter or a broadcast sent to us (someone selling to us, not someone contacting us as a possible customer). False for anyone asking about us, our products or prices, and when unsure."""
 
 WELCOME_SCHEMA = {
 	"type": "object",
-	"properties": {"greeting": {"type": "string"}, "request": {"type": "string"}},
-	"required": ["greeting", "request"],
+	"properties": {
+		"greeting": {"type": "string"},
+		"request": {"type": "string"},
+		"promotion": {"type": "boolean"},
+	},
+	"required": ["greeting", "request", "promotion"],
 	"additionalProperties": False,
 }
 
@@ -195,11 +204,16 @@ def _customer_text(chat_id: str) -> tuple[str, list]:
 
 
 def compose(customer_text: str) -> str:
-	"""The AI's welcome for what the customer wrote, or DEFAULT_WELCOME when it cannot be asked or its
-	reply fails the checks (no digits the customer did not write). What the customer already said
-	about themselves is read first, so the welcome asks for exactly the rest."""
+	return draft(customer_text)[0]
+
+
+def draft(customer_text: str) -> tuple[str, bool]:
+	"""(welcome, is a promotion) for what the customer wrote. The welcome is the AI's, or
+	DEFAULT_WELCOME when it cannot be asked or its reply fails the checks (no digits the customer did
+	not write). What the customer already said about themselves is read first, so the welcome asks
+	for exactly the rest. Not a promotion when the AI cannot be asked."""
 	if not assistant.is_ready():
-		return DEFAULT_WELCOME
+		return DEFAULT_WELCOME, False
 	try:
 		known = extract("", customer_text) if customer_text else {}
 		missing = [LABELS[key] for key in DETAILS if not known.get(key)]
@@ -213,13 +227,15 @@ def compose(customer_text: str) -> str:
 		)
 	except Exception:
 		frappe.log_error(title="Periskope: could not write the welcome")
-		return DEFAULT_WELCOME
+		return DEFAULT_WELCOME, False
+	if reply.get("promotion") is True:
+		return "", True
 	greeting = (reply.get("greeting") or "").strip()
 	request = (reply.get("request") or "").strip()
 	text = f"{greeting} {request}".strip()
 	if not greeting or (missing and not request) or len(text) > 1000:
-		return DEFAULT_WELCOME
-	return text if _no_new_numbers(text, customer_text) else DEFAULT_WELCOME
+		return DEFAULT_WELCOME, False
+	return (text if _no_new_numbers(text, customer_text) else DEFAULT_WELCOME), False
 
 
 def send(message: str) -> str:
@@ -238,24 +254,28 @@ def send(message: str) -> str:
 	) or frappe.db.exists("Periskope Message", {"chat_id": doc.chat_id, "direction": "Outgoing"}):
 		return ""
 	customer_text, rows = _customer_text(doc.chat_id)
-	text = compose(customer_text)
+	text, promotion = draft(customer_text)
+	values = {
+		"doctype": "Periskope Auto Reply",
+		"kind": "Welcome",
+		"chat_id": doc.chat_id,
+		"contact_number": doc.contact_number,
+		"org_phone": doc.org_phone,
+		"rep": doc.rep,
+		"last_customer_message": rows[-1].name if rows else doc.name,
+		"customer_text": customer_text,
+	}
+	if promotion:
+		# no welcome and no lead; the row keeps the number from being looked at again
+		insert_as_system({**values, "status": "Skipped", "cancel_reason": _("Advertisement or promotion")})
+		return "Skipped"
 
+	# The new number's lead first (source WhatsApp; test mode makes it a dry run), then the welcome.
+	leads.create_lead_for_message(doc.name)
 	# Record the welcome before it goes out, and commit: its WhatsApp copy can arrive within a second
 	# and is told from a rep's message by this row (outbound.match_sent).
 	row = insert_as_system(
-		{
-			"doctype": "Periskope Auto Reply",
-			"kind": "Welcome",
-			"chat_id": doc.chat_id,
-			"contact_number": doc.contact_number,
-			"org_phone": doc.org_phone,
-			"rep": doc.rep,
-			"status": "Welcome Sent",
-			"last_customer_message": rows[-1].name if rows else doc.name,
-			"customer_text": customer_text,
-			"reply_text": text,
-			"sent_on": now_datetime(),
-		}
+		{**values, "status": "Welcome Sent", "reply_text": text, "sent_on": now_datetime()}
 	)
 	frappe.db.commit()
 
