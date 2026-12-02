@@ -63,6 +63,8 @@ doc_events = {
 		"after_insert": "periskope_connector.linking.update_phone_fields",
 		"on_update": "periskope_connector.linking.update_phone_fields",
 	},
+	# A Sales Order for a deal from WhatsApp goes to the deal owner on WhatsApp (order_alerts.py).
+	"Sales Order": {"after_insert": "periskope_connector.order_alerts.on_insert"},
 	# Meta WhatsApp (meta.py): read the connected account's messages from frappe_whatsapp, never change
 	# them. Nothing runs unless a WhatsApp Account is connected in Periskope Settings.
 	"WhatsApp Message": {
