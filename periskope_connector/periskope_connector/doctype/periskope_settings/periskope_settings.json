@@ -39,6 +39,7 @@
   "escalation_emails",
   "column_team",
   "default_rep",
+  "order_alert_number",
   "section_agent",
   "enable_auto_reply",
   "reply_delay_minutes",
@@ -311,6 +312,13 @@
    "options": "User",
    "label": "Default Sales Rep",
    "description": "Gets the follow-ups of chats on a number that has no rep below."
+  },
+  {
+   "fieldname": "order_alert_number",
+   "fieldtype": "Link",
+   "options": "WhatsApp Number",
+   "label": "Send Sales Order Alerts From",
+   "description": "When a Sales Order is made for a deal from WhatsApp, its deal owner gets it on WhatsApp from this number. Leave empty to send none."
   },
   {
    "fieldname": "section_agent",
@@ -719,7 +727,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-24 10:00:00.000000",
+ "modified": "2026-12-02 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Periskope Connector",
  "name": "Periskope Settings",

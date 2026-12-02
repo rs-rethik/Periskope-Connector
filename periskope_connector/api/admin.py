@@ -129,7 +129,14 @@ SECTIONS = [
 	{
 		"key": "team",
 		"title": "Sales managers and alerts",
-		"fields": ["sales_managers", "approver_emails", "alert_emails", "escalation_emails", "default_rep"],
+		"fields": [
+			"sales_managers",
+			"approver_emails",
+			"alert_emails",
+			"escalation_emails",
+			"default_rep",
+			"order_alert_number",
+		],
 	},
 	{
 		"key": "auto_reply",
