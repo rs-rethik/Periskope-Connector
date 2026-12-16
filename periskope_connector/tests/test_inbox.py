@@ -201,6 +201,16 @@ class TestAccess(InboxCase):
 		self.assertIn(self.manager, on_a)
 		self.assertNotIn(self.stranger, on_a)
 
+	def test_no_live_updates_during_a_migrate(self):
+		with (
+			patch.dict(frappe.flags, {"in_migrate": True}),
+			patch.object(frappe, "publish_realtime") as publish,
+			patch.object(inbox_realtime, "_recipients") as recipients,
+		):
+			inbox_realtime.chat_changed("any chat")
+		publish.assert_not_called()
+		recipients.assert_not_called()
+
 
 class TestInboxApi(InboxCase):
 	def setUp(self):

@@ -294,12 +294,19 @@ def _ensure_assistant_defaults():
 
 def _ensure_phone_fields():
 	"""Fill the normalised phone fields of the leads and deals that existed before the app (saves keep
-	them up to date afterwards), then link the messages that found no lead because of it."""
+	them up to date afterwards), then link the messages that found no lead because of it. The linking
+	runs in a background job: it can take minutes, and a migrate must not wait for it."""
 	from periskope_connector import linking
 
 	filled = sum(linking.backfill_phone_fields(doctype) for doctype in ("CRM Lead", "CRM Deal"))
 	if filled:
-		linking.link_unlinked()
+		frappe.enqueue(
+			"periskope_connector.linking.link_unlinked",
+			queue="long",
+			job_id="periskope_link_unlinked",
+			deduplicate=True,
+			enqueue_after_commit=True,
+		)
 
 
 def _stored(field: str) -> bool:

@@ -35,7 +35,10 @@ def _recipients(number: str | None) -> list[str]:
 
 
 def chat_changed(chat: str, kind: str = "message"):
-	"""Tell the users who may work this chat's number that it changed. Never raises."""
+	"""Tell the users who may work this chat's number that it changed. Never raises. Not during a
+	migrate or an install: nobody waits for those updates, and each one costs queries."""
+	if frappe.flags.in_migrate or frappe.flags.in_install:
+		return
 	try:
 		number = frappe.db.get_value("Periskope Chat", chat, "whatsapp_number")
 		for user in _recipients(number):

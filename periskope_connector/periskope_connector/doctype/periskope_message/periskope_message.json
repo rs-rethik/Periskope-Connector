@@ -64,6 +64,7 @@
   "crm_lead",
   "link_status",
   "link_method",
+  "link_tries",
   "timeline_comment",
   "on_timeline",
   "section_ai_log",
@@ -498,6 +499,15 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "description": "How many times the daily sweep found no lead or deal for this message. After 3 it stops trying; a new number on a lead or deal, or a chat linked by hand, still links it.",
+   "fieldname": "link_tries",
+   "fieldtype": "Int",
+   "label": "Link Tries",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "mentioned_customer",
    "fieldtype": "Data",
    "label": "Customer Named in Message",
@@ -763,7 +773,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-11 18:32:51.120819",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Periskope Connector",
  "name": "Periskope Message",

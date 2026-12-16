@@ -855,9 +855,51 @@ class TestIngestUsesTheIndexedMatching(FrappeTestCase):
 		name = messages.create_message(event(message_id="idx_old"))
 		self.assertFalse(frappe.db.get_value("Periskope Message", name, "crm_lead"))
 
-		install._ensure_phone_fields()
+		# The migrate only queues the linking, so it never waits for it.
+		with patch.object(frappe, "enqueue") as enqueue:
+			install._ensure_phone_fields()
 		self.assertEqual(frappe.db.get_value("CRM Lead", lead.name, "periskope_phone_key"), "9600000001")
+		self.assertFalse(frappe.db.get_value("Periskope Message", name, "crm_lead"))
+		enqueue.assert_called_once()
+		self.assertEqual(enqueue.call_args.args[0], "periskope_connector.linking.link_unlinked")
+		self.assertEqual(enqueue.call_args.kwargs["queue"], "long")
+
+		linking.link_unlinked(days=1)  # what the job runs (today's messages: the site has more)
 		self.assertEqual(frappe.db.get_value("Periskope Message", name, "crm_lead"), lead.name)
+
+	def test_a_phone_without_digits_does_not_queue_the_linking_at_every_migrate(self):
+		from periskope_connector import install
+
+		lead = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Dash", "mobile_no": "-"})
+		lead.flags.ignore_mandatory = True
+		lead.insert(ignore_permissions=True)
+		frappe.db.set_value("CRM Lead", lead.name, {"periskope_phone_e164": "", "periskope_phone_key": ""})
+		with patch.object(frappe, "enqueue") as enqueue:
+			install._ensure_phone_fields()
+		enqueue.assert_not_called()
+
+	def test_the_sweep_stops_trying_a_message_that_failed_to_link(self):
+		name = messages.create_message(
+			event(message_id="tries1", chat_id="919600099999@c.us", sender_phone="919600099999@c.us")
+		)
+		frappe.db.set_value("Periskope Message", name, "link_status", "No Match", update_modified=False)
+		for _ in range(linking.MAX_LINK_TRIES):
+			with patch.object(linking, "link_message", wraps=linking.link_message) as link_message:
+				linking.link_unlinked(days=1)
+			self.assertIn(name, [c.args[0] for c in link_message.call_args_list])
+		self.assertEqual(frappe.db.get_value("Periskope Message", name, "link_tries"), linking.MAX_LINK_TRIES)
+		with patch.object(linking, "link_message") as link_message:
+			linking.link_unlinked(days=1)
+		self.assertNotIn(name, [c.args[0] for c in link_message.call_args_list])
+
+	def test_a_message_that_links_has_its_tries_reset(self):
+		lead = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Late", "mobile_no": "+91 96000 00001"})
+		lead.flags.ignore_mandatory = True
+		lead.insert(ignore_permissions=True)
+		name = messages.create_message(event(message_id="tries2"))
+		frappe.db.set_value("Periskope Message", name, "link_tries", 2, update_modified=False)
+		linking.link_message(name)
+		self.assertEqual(frappe.db.get_value("Periskope Message", name, "link_tries"), 0)
 
 
 class TestRetention(FrappeTestCase):
