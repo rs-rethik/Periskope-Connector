@@ -536,15 +536,16 @@ class TestLinking(FrappeTestCase):
 		linking.link_message(name)
 		self.assertEqual(self._link(name)[0], other.name)
 
-	def test_internal_group_is_not_linked_until_the_ai_names_a_customer(self):
-		lead = self._lead(organization="Sumi Export House")
+	def test_internal_group_is_not_linked_also_when_the_ai_names_a_customer(self):
+		self._lead(organization="Sumi Export House")
 		name = messages.create_message(event(message_id="g3", chat_id=GROUP_CHAT, body="make pi"))
 		self.assertEqual(frappe.db.get_value("Periskope Group", GROUP_CHAT, "group_type"), "Internal")
 		self.assertEqual(self._link(name)[2:], ("Internal", ""))
 
+		# Internal groups stay out of the CRM (#55), whatever customer a message names.
 		frappe.db.set_value("Periskope Message", name, "mentioned_customer", "SUMI EXPORT HOUSE")
 		linking.link_message(name)
-		self.assertEqual(self._link(name), (lead.name, None, "Linked", "Customer Name"))
+		self.assertEqual(self._link(name), (None, None, "Internal", ""))
 
 	def test_a_lead_set_on_the_group_wins(self):
 		mapped = self._lead(organization="Mapped Customer")

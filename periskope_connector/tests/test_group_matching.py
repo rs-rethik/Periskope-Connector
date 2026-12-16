@@ -202,6 +202,17 @@ def _address(customer, phone):
 	return doc.name
 
 
+def _default_address_template():
+	"""ERPNext renders every address it saves, and a site that never ran the setup wizard (CI) has
+	no address template to render it with."""
+	if frappe.db.exists("Address Template", {"is_default": 1}):
+		return
+	country = frappe.db.get_value("Country", {}, "name")
+	if not country:
+		country = frappe.get_doc({"doctype": "Country", "country_name": "Test Country"}).insert().name
+	frappe.get_doc({"doctype": "Address Template", "country": country, "is_default": 1}).insert()
+
+
 class TestCustomerMembers(GroupCase):
 	"""A customer group whose buyer's number is only on the ERPNext customer's address, and whose
 	company the CRM spells a little differently."""
@@ -210,6 +221,7 @@ class TestCustomerMembers(GroupCase):
 		super().setUp()
 		if not frappe.db.exists("DocType", "Customer"):
 			self.skipTest("ERPNext is not installed")
+		_default_address_template()
 
 	def test_a_number_on_the_customers_address_makes_it_the_customers_group(self):
 		_deal("Mgx Clothng Co")  # misspelt in the CRM
