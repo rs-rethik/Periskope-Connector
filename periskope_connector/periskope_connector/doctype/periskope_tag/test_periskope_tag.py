@@ -94,9 +94,12 @@ class TestTags(FrappeTestCase):
 	def test_a_manager_can_only_correct_to_an_active_tag(self):
 		from periskope_connector.api import settings as settings_api
 
+		# a message the manager may open: the access check runs before the category check
+		name = messages.create_message(event(message_id="tag_correct"))
 		frappe.db.set_value("Periskope Tag", "sample_request", "active", 0)
-		with self.assertRaises(frappe.ValidationError):
-			settings_api.set_correct_category("any", "sample_request")
+		with self.assertRaises(frappe.ValidationError) as raised:
+			settings_api.set_correct_category(name, "sample_request")
+		self.assertNotIsInstance(raised.exception, frappe.PermissionError)
 
 
 class TestAIDecisions(FrappeTestCase):
