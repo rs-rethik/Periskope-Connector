@@ -162,6 +162,10 @@ def _insert_lead(doc) -> str:
 			"lead_owner": _owner(doc),
 		}
 	)
+	# A site may make more lead fields mandatory (email, organization, territory...). A WhatsApp number
+	# has only a name and a mobile, so the lead is saved without them: the Sales Person fills them in,
+	# and the products too.
+	lead.flags.ignore_mandatory = True
 	# The app acts here, not a user: the customer is a WhatsApp number, and the job may run as Guest.
 	lead.insert(ignore_permissions=True)
 

@@ -8,6 +8,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from periskope_connector import autoreply, messages, reminders, safety, welcome
+from periskope_connector.linking import staff_numbers
 from periskope_connector.tests.utils import OTHER_APP_DOCTYPES, event, isolate, settings
 
 IGNORE_TEST_RECORD_DEPENDENCIES = test_ignore = OTHER_APP_DOCTYPES
@@ -53,7 +54,11 @@ class WelcomeCase(FrappeTestCase):
 		if prompt == welcome.WELCOME_PROMPT:
 			self.ai["welcome_input"] = user
 			greeting, _, request = self.ai["welcome"].partition(" May ")
-			return {"greeting": greeting, "request": f"May {request}" if request else ""}
+			return {
+				"greeting": greeting,
+				"request": f"May {request}" if request else "",
+				"promotion": self.ai.get("promotion", False),
+			}
 		return {key: "" for key in welcome.DETAILS} | self.ai["details"]
 
 	def _incoming(self, body="Hi, need price of 30s cotton yarn", **kw):
@@ -177,6 +182,59 @@ class TestWelcome(WelcomeCase):
 		self.assertEqual(self._welcomed(), safety.DRY_RUN)
 		row = self._welcome()
 		self.assertEqual((row.status, row.cancel_reason), (safety.DRY_RUN, "Welcome message"))
+
+
+class TestNewNumberLead(WelcomeCase):
+	"""A new number gets its lead with the welcome; an advertisement gets neither; our own people
+	get nothing."""
+
+	def _lead(self):
+		return frappe.db.get_value(
+			"CRM Lead", {"mobile_no": f"+{NUMBER}"}, ["name", "source", "first_name"], as_dict=True
+		)
+
+	def test_a_new_number_gets_a_whatsapp_lead_with_the_welcome(self):
+		self.assertEqual(self._welcomed(), "Welcome Sent")
+		lead = self._lead()
+		self.assertEqual((lead.source, lead.first_name), ("WhatsApp", NUMBER))
+		self.assertFalse(frappe.get_doc("CRM Lead", lead.name).get("products"))  # the Sales Person adds them
+		self.assertEqual(len(self.sent), 1)
+
+	def test_the_lead_is_made_when_the_site_asks_for_more_fields(self):
+		frappe.make_property_setter(
+			{"doctype": "CRM Lead", "fieldname": "email", "property": "reqd", "value": "1"},
+			validate_fields_for_doctype=False,
+		)
+		self.addCleanup(frappe.clear_cache, doctype="CRM Lead")
+		self._welcomed()
+		self.assertTrue(self._lead())
+
+	def test_an_advertisement_gets_no_welcome_and_no_lead(self):
+		self.ai["promotion"] = True
+		self.assertEqual(self._welcomed(), "Skipped")
+		self.assertEqual(self.sent, [])
+		self.assertIsNone(self._lead())
+		row = self._welcome()
+		self.assertEqual((row.status, row.cancel_reason), ("Skipped", "Advertisement or promotion"))
+		self._incoming("50% off on all yarn this week!")
+		self.assertEqual(self.queued, [])  # not looked at again
+
+	def test_a_colleagues_number_typed_without_the_country_code_is_left_alone(self):
+		user = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": "welcome.colleague@example.com",
+				"first_name": "Colleague",
+				"mobile_no": NUMBER[2:],
+				"send_welcome_email": 0,
+				"roles": [{"role": "Sales User"}],
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(user.user_type, "System User")
+		staff_numbers.clear_cache()  # the list is kept for an hour
+		self.addCleanup(staff_numbers.clear_cache)
+		self._incoming()
+		self.assertEqual(self.queued, [])
 
 
 class TestDetails(WelcomeCase):
