@@ -242,7 +242,7 @@ def relink_number(number: str) -> int:
 
 def backfill_phone_fields(doctype: str, page: int = 500) -> int:
 	"""Fill the normalised fields from existing mobile_no / phone values (install and migrate run it,
-	see install._ensure_phone_fields). Returns how many records were filled.
+	see install._ensure_phone_fields). Returns how many records gained a number.
 	Run with: bench --site <site> execute periskope_connector.linking.backfill_phone_fields --args '["CRM Lead"]'
 	"""
 	total = 0
@@ -264,10 +264,10 @@ def backfill_phone_fields(doctype: str, page: int = 500) -> int:
 			if row.name in seen:
 				continue
 			seen.add(row.name)
-			frappe.db.set_value(
-				doctype, row.name, phone_values(row.mobile_no, row.phone), update_modified=False
-			)
-			total += 1
+			values = phone_values(row.mobile_no, row.phone)
+			frappe.db.set_value(doctype, row.name, values, update_modified=False)
+			# Counted only when it gained a number: else every migrate links all messages again.
+			total += bool(values["periskope_phone_e164"] or values["periskope_phone2_e164"])
 		frappe.db.commit()
 
 
@@ -640,6 +640,7 @@ def link_message(message: str) -> str:
 		values = {"crm_lead": lead, "crm_deal": deal, "link_status": status, "link_method": method}
 		if status in ("Linked", "Ambiguous"):
 			values["attachment_not_on_crm"] = ""  # the file goes on the record now
+			values["link_tries"] = 0
 		frappe.db.set_value("Periskope Message", message, values, update_modified=False)
 		if status in ("Linked", "Ambiguous") and not frappe.flags.periskope_history:
 			add_comment(message)
@@ -759,22 +760,34 @@ def relink_group(group: str, user: str | None = None):
 
 def link_unlinked(limit: int = 5000, days: int | None = None) -> int:
 	"""Link messages that have no link yet or could not be matched earlier (a lead made since, a
-	number added in the CRM). Scheduler, daily: the last LINK_AGAIN_DAYS days; by hand, everything:
+	number added in the CRM). A message is tried at most MAX_LINK_TRIES times here (link_tries);
+	after that only a new number on a lead or deal (relink_number) or a chat linked by hand links it.
+	Scheduler, daily: the last LINK_AGAIN_DAYS days; by hand, everything:
 	bench --site <site> execute periskope_connector.linking.link_unlinked"""
-	filters = {"creation": [">=", frappe.utils.add_days(frappe.utils.now_datetime(), -days)]} if days else {}
+	filters = {"link_tries": ["<", MAX_LINK_TRIES]}
+	if days:
+		filters["creation"] = [">=", frappe.utils.add_days(frappe.utils.now_datetime(), -days)]
 	names = frappe.get_all(
 		"Periskope Message",
 		filters=filters,
-		or_filters=[["link_status", "is", "not set"], ["link_status", "in", ["No Match", "Internal"]]],
+		or_filters=[["link_status", "is", "not set"], ["link_status", "in", FAILED_LINKS]],
 		pluck="name",
 		order_by="creation asc",
 		limit=limit,
 	)
-	for name in names:
-		link_message(name)
+	failed = [name for name in names if link_message(name) in FAILED_LINKS]
+	if failed:
+		message = frappe.qb.DocType("Periskope Message")
+		(
+			frappe.qb.update(message)
+			.set(message.link_tries, message.link_tries + 1)
+			.where(message.name.isin(failed))
+		).run()
 	return len(names)
 
 
+FAILED_LINKS = ("No Match", "Internal")
+MAX_LINK_TRIES = 3
 LINK_AGAIN_DAYS = 30
 
 
